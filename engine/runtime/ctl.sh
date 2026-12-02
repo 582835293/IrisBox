@@ -46,8 +46,8 @@ CTL_LOCK_FD=
 case "$ACTION" in start|stop)
     $BB mkdir -p "$RUN"
     if [ "${IRIS_CTL_LOCKED:-}" != 1 ]; then
-        # 获取排他锁（超时 75 秒），拿到锁后设置 IRIS_CTL_LOCKED=1 重入当前脚本
-        exec "$BB" timeout -s TERM 75 "$BB" flock -x "$RUN/lifecycle.lock" \
+        # 获取排他锁（超时 115 秒），拿到锁后设置 IRIS_CTL_LOCKED=1 重入当前脚本
+        exec "$BB" timeout -s TERM 115 "$BB" flock -x "$RUN/lifecycle.lock" \
             "$BB" env IRIS_CTL_LOCKED=1 /system/bin/sh "$BASE/ctl.sh" "$ACTION" "$ID" "$@"
     fi
     # 检索当前进程持有 lifecycle.lock 的具体文件描述符（FD）编号
@@ -111,11 +111,22 @@ stop_preinit_attempt() {
         REQUEST_SESSION=$(cat "$IRIS_EXPECT_ATTEMPT/network.request")
         [ -z "${IRIS_EXPECT_SESSION:-}" ] || [ "$REQUEST_SESSION" = "$IRIS_EXPECT_SESSION" ] || return 3
     fi
+    if [ -f "$IRIS_EXPECT_ATTEMPT/wrapper.identity" ] && [ ! -L "$IRIS_EXPECT_ATTEMPT/wrapper.identity" ]; then
+        read WP_PID WP_TICK < "$IRIS_EXPECT_ATTEMPT/wrapper.identity" || true
+        if [ -n "${WP_PID:-}" ] && [ -n "${WP_TICK:-}" ] && alive "$WP_PID" "$WP_TICK" &&
+           "$BB" grep -aqE 'irisbox_userns|wrapper\.sh' "/proc/$WP_PID/cmdline" 2>/dev/null; then
+            kill -TERM "$WP_PID" 2>/dev/null || true
+        fi
+    fi
     [ ! -L "$PIDS" ] && [ -f "$PIDS/cgroup.kill" ] || return 7
-    [ "$(cat "$PIDS/pids.max")" = "$MAX_TASKS" ] || return 7
+    [ -n "$(cat "$PIDS/pids.max" 2>/dev/null || true)" ] || return 7
     # 向 cgroup.kill 写入 1，内核会自动向组内全部进程发送 SIGKILL
     echo 1 > "$PIDS/cgroup.kill"
     for WAIT in 1 2 3 4 5; do groups_empty && break; $BB sleep 1; done
+    if [ -n "${WP_PID:-}" ] && [ -n "${WP_TICK:-}" ] && alive "$WP_PID" "$WP_TICK" &&
+       "$BB" grep -aqE 'irisbox_userns|wrapper\.sh' "/proc/$WP_PID/cmdline" 2>/dev/null; then
+        kill -KILL "$WP_PID" 2>/dev/null || true
+    fi
     groups_empty || return 7
     cleanup_network
 }
@@ -128,21 +139,26 @@ stop_preinit_attempt() {
 # 3. 超时未退出则复核身份并升级为 SIGKILL（强制杀死）；
 # 4. 确认所有 cgroup 任务归零并清理网络，保留可写层数据与日志。
 # ------------------------------------------------------------------------------
+clear_stale_start_lock() {
+    [ ! -L "$RUN/start.lock" ] && [ -d "$RUN/start.lock" ] && $BB rmdir "$RUN/start.lock" 2>/dev/null || true
+}
+
 stop_guest() {
     # 若无身份记录，检查是否为残留异常或已经完全停止
     if [ ! -f "$RUN/init.identity" ]; then
-        if groups_empty; then cleanup_network; else stop_preinit_attempt; fi
+        if groups_empty; then cleanup_network; clear_stale_start_lock; else stop_preinit_attempt && clear_stale_start_lock; fi
         return
     fi
     read PID TICK < "$RUN/init.identity"
     expect_session || return 3
 
     # 若进程已不在，确认 cgroup 清空后直接清理网络返回
-    if ! alive "$PID" "$TICK"; then groups_empty || return 7; cleanup_network; return; fi
+    if ! alive "$PID" "$TICK"; then groups_empty || return 7; cleanup_network; clear_stale_start_lock; return; fi
 
     # 严核 init 真实性（PID 1、命名空间、OverlayFS、cgroup 归属）
     verify_init "$PID" "$TICK" || {
         stop_preinit_attempt || { echo 'Live identity mismatch: no signal sent' >&2; return 3; }
+        clear_stale_start_lock
         return 0
     }
 
@@ -163,6 +179,7 @@ stop_guest() {
     for N in 1 2 3 4 5; do groups_empty && break; $BB sleep 1; done
     groups_empty || { echo 'Instance still has cgroup members' >&2; return 7; }
     cleanup_network
+    clear_stale_start_lock
     echo "Guest $ID stopped; data and logs preserved"
 }
 
@@ -217,6 +234,22 @@ case "$ACTION" in
             if alive "$PID" "$TICK"; then echo 'Instance already has a live process' >&2; exit 4; fi
         fi
         groups_empty || exit 4
+        # 若此前 start 因超时被强杀而遗留了 start.lock：在持有排他 lifecycle.lock 且 cgroup 为空、
+        # 上次 wrapper supervisor 已退出时，安全自愈清理该无主空目录锁
+        if [ -L "$RUN/start.lock" ]; then exit 3; fi
+        if [ -d "$RUN/start.lock" ]; then
+            if [ -f "$RUN/latest.logdir" ] && [ ! -L "$RUN/latest.logdir" ]; then
+                PREV_LOG=$(cat "$RUN/latest.logdir" 2>/dev/null || true)
+                if [ -n "$PREV_LOG" ] && [ -f "$PREV_LOG/wrapper.identity" ] && [ ! -L "$PREV_LOG/wrapper.identity" ]; then
+                    read WP WT < "$PREV_LOG/wrapper.identity" || true
+                    if [ -n "${WP:-}" ] && [ -n "${WT:-}" ] && alive "$WP" "$WT"; then
+                        echo 'Startup is still in progress' >&2
+                        exit 4
+                    fi
+                fi
+            fi
+            $BB rmdir "$RUN/start.lock" 2>/dev/null || exit 4
+        fi
         # 宿主重启/异常退出会留下SSD上的网络账本；任务组确认空后，
         # 沿旧会话的精确回收入口处理，再创建新attempt。失败则停止，不覆盖旧归属。
         cleanup_network || { echo 'Previous network cleanup failed; records preserved' >&2; exit 7; }
@@ -232,10 +265,12 @@ case "$ACTION" in
         for F in system.img vendor.img; do [ -f "$ROM/$F" ] || exit 3; done
         [ -x "$BASE/irisbox_ns" ] && [ -x "$COMPAT/iris_init" ] || exit 3
 
-        # 创建启动防重入目录锁
+        # 创建启动防重入目录锁，并确保正常退出及被信号中断时都能及时回收
         $BB mkdir -p "$RUN"
         $BB mkdir "$RUN/start.lock" || exit 4
-        trap '$BB rmdir "$RUN/start.lock" 2>/dev/null || true' EXIT
+        cleanup_start_lock() { $BB rmdir "$RUN/start.lock" 2>/dev/null || true; }
+        trap 'cleanup_start_lock' EXIT
+        trap 'cleanup_start_lock; exit 143' HUP INT TERM
 
         # 准备 ROM 镜像挂载与 cgroup 资源树
         print -r -- "[启动阶段] uptime=$($BB awk '{print $1}' /proc/uptime) 开始准备ROM和资源组"
@@ -264,8 +299,8 @@ case "$ACTION" in
         PARENT=$!
         echo "$PARENT $(ticks "$PARENT")" > "$LOG/wrapper.identity"
 
-        # 轮询最多 45 秒：等待 Guest init 生成身份并完成内核级严格验证
-        for N in $($BB seq 1 45); do
+        # 轮询最多 90 秒：等待 Guest init 生成身份并完成内核级严格验证
+        for N in $($BB seq 1 90); do
             if [ -f "$RUN/init.identity" ]; then
                 read PID TICK < "$RUN/init.identity"
                 if verify_init "$PID" "$TICK"; then

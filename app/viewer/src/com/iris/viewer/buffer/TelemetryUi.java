@@ -103,18 +103,20 @@ final class TelemetryUi {
         if (perf == null || !perf.optBoolean("running")) return I18n.known("性能：实例未运行");
         String cpu = formatPctX10(perf.optInt("cpuPctX10", -1));
         long memUsage = perf.optLong("memUsageBytes", -1);
+        long memRss = perf.optLong("memRssBytes", -1);
+        long memCache = perf.optLong("memCacheBytes", -1);
+        long memShown = memRss >= 0 ? memRss : memUsage;
         long memLimit = perf.optLong("memLimitBytes", -1);
         long pids = perf.optLong("pidsCurrent", -1);
         long rxRate = perf.optLong("netRxBps", -1);
         long txRate = perf.optLong("netTxBps", -1);
-        long fail = perf.optLong("memFailcnt", 0);
         StringBuilder sb = new StringBuilder();
         sb.append("性能：CPU ").append(cpu);
-        sb.append(" · 内存 ").append(formatBytes(memUsage));
+        sb.append(" · 内存 ").append(formatBytes(memShown));
         if (memLimit > 0) sb.append('/').append(formatBytes(memLimit));
+        if (memCache > 0) sb.append(" (缓存 ").append(formatBytes(memCache)).append(')');
         if (pids >= 0) sb.append(" · 线程 ").append(pids);
         sb.append(" · ↓").append(formatRate(rxRate)).append(" ↑").append(formatRate(txRate));
-        if (fail > 0) sb.append(" · fail=").append(fail);
         return sb.toString();
     }
 
@@ -135,9 +137,13 @@ final class TelemetryUi {
         if (inst != null && inst.optBoolean("running")) {
             sb.append('\n');
             sb.append("CPU ").append(formatPctX10(inst.optInt("cpuPctX10", -1)));
-            sb.append(" · 内存 ").append(formatBytes(inst.optLong("memUsageBytes", -1)));
+            long mRss = inst.optLong("memRssBytes", -1);
+            long mCache = inst.optLong("memCacheBytes", -1);
+            long mShown = mRss >= 0 ? mRss : inst.optLong("memUsageBytes", -1);
+            sb.append(" · 内存 ").append(formatBytes(mShown));
             long lim = inst.optLong("memLimitBytes", -1);
             if (lim > 0) sb.append('/').append(formatBytes(lim));
+            if (mCache > 0) sb.append(" (缓 ").append(formatBytes(mCache)).append(')');
             long swap = inst.optLong("memSwapBytes", -1);
             if (swap > 0) sb.append(" (Swap ").append(formatBytes(swap)).append(')');
             long pids = inst.optLong("pidsCurrent", -1);
@@ -184,7 +190,7 @@ final class TelemetryUi {
                 sb.append("内存明细：RSS ").append(formatBytes(inst.optLong("memRssBytes", -1)))
                   .append(" · Cache ").append(formatBytes(inst.optLong("memCacheBytes", -1)))
                   .append(" · Swap ").append(formatBytes(inst.optLong("memSwapBytes", -1)))
-                  .append(" · failcnt=").append(inst.optLong("memFailcnt", 0))
+                  .append(" · 缓存换出计数(v1 failcnt)=").append(inst.optLong("memFailcnt", 0))
                   .append(" · majfault=").append(inst.optLong("memPgmajfault", -1)).append('\n');
                 sb.append("线程数 (pids.current)：").append(inst.optLong("pidsCurrent", -1))
                   .append("（上限 ").append(inst.optLong("pidsMax", -1) < 0 ? "max" : Long.toString(inst.optLong("pidsMax"))).append("）\n");

@@ -103,7 +103,22 @@ already_ok() {
     [ "$M" = IRISBOX_SSD_V1 ] && [ "$U" = "$UUID" ] && [ -z "$E" ]
 }
 
+tune_ssd_queue() {
+    _mdev=$(/system/bin/awk '$2=="/data/irisbox" && $3=="ext4" {print $1; exit}' /proc/mounts 2>/dev/null || true)
+    [ -n "$_mdev" ] || return 0
+    _bname=${_mdev##*/}
+    _sys_blk=$(/system/bin/realpath "/sys/class/block/$_bname" 2>/dev/null || true)
+    [ -n "$_sys_blk" ] || return 0
+    for _q in "$_sys_blk/queue/read_ahead_kb" "${_sys_blk%/*}/queue/read_ahead_kb"; do
+        if [ -w "$_q" ]; then
+            echo 512 > "$_q" 2>/dev/null || true
+            break
+        fi
+    done
+}
+
 if already_ok; then
+    tune_ssd_queue
     echo "already mounted: $UUID"
     exit 0
 fi
@@ -150,6 +165,7 @@ fi
 /system/bin/e2fsck -p "$DEV" || true
 /system/bin/mount -t ext4 -o noatime,errors=remount-ro "$DEV" "$HOME_DIR" || { echo "MOUNT_FAILED: $DEV"; exit 4; }
 if already_ok; then
+    tune_ssd_queue
     echo "mounted $DEV -> $HOME_DIR ($UUID)"
     exit 0
 fi

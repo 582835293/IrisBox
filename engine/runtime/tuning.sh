@@ -27,7 +27,7 @@ DEF_CPU_QUOTA_PCT=0
 DEF_CPU_SHARES=1024
 DEF_BLKIO_WEIGHT=500
 DEF_DISPLAY_DPI=auto
-DEF_DEXOPT_INSTALL=verify
+DEF_DEXOPT_INSTALL=speed-profile
 DEF_DEX2OAT_THREADS=4
 
 safe_conf_path() {
@@ -192,13 +192,43 @@ load_conf() {
 }
 
 apply_cgroup_settings() {
+    _host_cpus=$(cat /dev/cpuset/cpus 2>/dev/null || print -r -- '0-7')
     _mask=$(resolve_cpuset_mask "$CPUSET_CPUS")
     _cpuset_g=/dev/cpuset/irisbox_$ID
     if [ -d "$_cpuset_g" ]; then
-        printf '%s\n' "$_mask" > "$_cpuset_g/cpus" 2>/dev/null || {
+        # Android sh 的 printf 会拆成两次 write()，第二发单独换行会清空 Linux cpuset.cpus；改用单次 write 的 builtin echo / print
+        builtin echo "$_host_cpus" > "$_cpuset_g/cpus" 2>/dev/null || true
+        if [ -d "$_cpuset_g/managed" ]; then
+            builtin echo "$_host_cpus" > "$_cpuset_g/managed/cpus" 2>/dev/null || true
+            _big_cpus=$(resolve_cpuset_mask big)
+            _lit_cpus=$(resolve_cpuset_mask little)
+            _hetero=0
+            if [ "$CPUSET_CPUS" = all ] && [ -n "$_big_cpus" ] && [ -n "$_lit_cpus" ] && [ "$_big_cpus" != "$_mask" ] && [ "$_lit_cpus" != "$_mask" ]; then
+                _hetero=1
+            fi
+            for _sub in "$_cpuset_g/managed"/*; do
+                [ -d "$_sub" ] && [ ! -L "$_sub" ] && [ -f "$_sub/cpus" ] || continue
+                _name=${_sub##*/}
+                _sub_mask=$_mask
+                if [ "$_hetero" = 1 ]; then
+                    case "$_name" in
+                        top-app) _sub_mask=$_big_cpus ;;
+                        background|system-background) _sub_mask=$_lit_cpus ;;
+                    esac
+                fi
+                builtin echo "$_sub_mask" > "$_sub/cpus" 2>/dev/null || true
+            done
+            builtin echo "$_mask" > "$_cpuset_g/managed/cpus" 2>/dev/null || {
+                builtin echo "$_host_cpus" > "$_cpuset_g/managed/cpus" 2>/dev/null || true
+            }
+        fi
+        builtin echo "$_mask" > "$_cpuset_g/cpus" 2>/dev/null || {
             cat /dev/cpuset/cpus > "$_cpuset_g/cpus" 2>/dev/null || true
         }
-        if [ -d "$_cpuset_g/managed" ]; then
+        if [ -z "$(cat "$_cpuset_g/cpus" 2>/dev/null || true)" ]; then
+            cat /dev/cpuset/cpus > "$_cpuset_g/cpus" 2>/dev/null || true
+        fi
+        if [ -d "$_cpuset_g/managed" ] && [ -z "$(cat "$_cpuset_g/managed/cpus" 2>/dev/null || true)" ]; then
             cat "$_cpuset_g/cpus" > "$_cpuset_g/managed/cpus" 2>/dev/null || true
         fi
     fi
@@ -206,17 +236,17 @@ apply_cgroup_settings() {
     _cpuctl_g=/dev/cpuctl/irisbox_$ID
     if [ -d "$_cpuctl_g" ]; then
         if [ -f "$_cpuctl_g/cpu.shares" ]; then
-            printf '%s\n' "$CPU_SHARES" > "$_cpuctl_g/cpu.shares" 2>/dev/null || true
+            builtin echo "$CPU_SHARES" > "$_cpuctl_g/cpu.shares" 2>/dev/null || true
         fi
         if [ -f "$_cpuctl_g/cpu.cfs_quota_us" ] && [ -f "$_cpuctl_g/cpu.cfs_period_us" ]; then
-            _period=$(cat "$_cpuctl_g/cpu.cfs_period_us" 2>/dev/null || echo 100000)
+            _period=$(cat "$_cpuctl_g/cpu.cfs_period_us" 2>/dev/null || builtin echo 100000)
             case "$_period" in ''|*[!0-9]*) _period=100000 ;; esac
             if [ "$CPU_QUOTA_PCT" -eq 0 ]; then
-                printf '%s\n' -1 > "$_cpuctl_g/cpu.cfs_quota_us" 2>/dev/null || true
+                print -r -- -1 > "$_cpuctl_g/cpu.cfs_quota_us" 2>/dev/null || true
             else
                 _quota=$(( _period * CPU_QUOTA_PCT / 100 ))
                 [ "$_quota" -ge 1000 ] || _quota=1000
-                printf '%s\n' "$_quota" > "$_cpuctl_g/cpu.cfs_quota_us" 2>/dev/null || true
+                builtin echo "$_quota" > "$_cpuctl_g/cpu.cfs_quota_us" 2>/dev/null || true
             fi
         fi
     fi
@@ -225,7 +255,7 @@ apply_cgroup_settings() {
     if [ -d "$_blkio_g" ]; then
         for _w in blkio.bfq.weight blkio.weight; do
             if [ -f "$_blkio_g/$_w" ]; then
-                printf '%s\n' "$BLKIO_WEIGHT" > "$_blkio_g/$_w" 2>/dev/null || true
+                builtin echo "$BLKIO_WEIGHT" > "$_blkio_g/$_w" 2>/dev/null || true
             fi
         done
     fi

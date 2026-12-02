@@ -64,7 +64,7 @@ static void shift_directory(int dir, dev_t device, unsigned base, unsigned depth
         if ((regular && metadata) || directory) {
             fd = openat(dir, entry->d_name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (directory ? O_DIRECTORY : 0));
             if (fd < 0) die("open ownership inode");
-            if (regular) {
+            if (regular && (uid != st.st_uid || gid != st.st_gid)) {
                 cap_size = fgetxattr(fd, "security.capability", caps, sizeof(caps));
                 if (cap_size < 0 && errno != ENODATA && errno != ENOTSUP) die("read file capabilities");
             }

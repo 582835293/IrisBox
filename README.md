@@ -4,7 +4,7 @@
 
 IrisBox (**虹膜空间**) is a container manager that runs multiple isolated Android userspaces simultaneously on a rooted ARM64 Android host using Linux namespaces (all 7 namespaces with unprivileged User-namespace UID mapping), private BinderFS, and OverlayFS. Workflow: **Install APK → Grant host Magisk root → Install built-in engine → Import compatible ROM → Create instance → Start**.
 
-Version **`0.3.2`** (engine **`0.3.2-e50`**) runs on a unified **ARM64 container core + declarative Board Profiles (`board.json`)** across two verified host platforms:
+Version **`0.3.3`** (engine **`0.3.3-e56`**) runs on a unified **ARM64 container core + declarative Board Profiles (`board.json`)** across two verified host platforms:
 
 - **Raspberry Pi 4B (`rpi4-a13-v1`)**: Raspberry Vanilla AOSP 13 (Linux 5.15 / Mesa V3D), with a public AOSP `.irisrom` and clean USB host image preview.
 - **Orange Pi 5 (`opi5-a12-v1`)**: RK3588S Android 12 (Linux 5.10 / Mali-G610), featuring enforced external NVMe/USB SSD isolation (`/data/irisbox` UUID binding + boot restoration). No proprietary/GMS ROM is redistributed for Orange Pi 5.
@@ -15,7 +15,7 @@ Instances share the host Linux kernel (no CPU emulation, no guest kernel boot). 
 
 1. Read the [host and installation guide](docs/en/installation.md) and [release/image boundaries](docs/08_国际化与发布.md) to verify kernel support, GPU nodes, Wi-Fi, and Permissive setup (Orange Pi 5 additionally requires binding an external SSD under `/data/irisbox`).
 2. **Install host Magisk yourself** per its upstream guide for your board. IrisBox never installs host Magisk or modifies host partitions/SELinux.
-3. Install `IrisBox-0.3.2.apk`, tap **Authorize and check**, then **Install engine**.
+3. Install `IrisBox-0.3.3.apk`, tap **Authorize and check**, then **Install engine**.
 4. On Raspberry Pi 4, import `IrisBox-rpi4-a13-aosp.irisrom` and create/start an instance. On Orange Pi 5, prepare a matching local ROM per [the OPi5 adaptation notes](docs/14_香橙派5内核与存储适配记录.md).
 5. Use **EN / 中文** to switch System default, English, or 简体中文 for the host UI without altering guest locales or data.
 
@@ -27,8 +27,9 @@ The diagram illustrates the workflow and contains no account or device data.
 
 Existing `0.1.5`–`0.2.1` installations can upgrade the engine in place while preserving instance data via `tools/upgrade_engine.py --apply` (no repeated UID remapping needed). Earlier `0.1.4/e21` setups must first follow the stopped-state [namespace migration guide](docs/en/namespace-migration.md).
 
-## Key capabilities & 0.3.2 highlights
+## Key capabilities & 0.3.3 highlights
 
+- **Lock self-healing, UI stability, swap reduction & big.LITTLE scheduling (`0.3.2-e51`–`0.3.3-e56`)**: Aligns boot/watchdog timeout tiers, adds ownerless `start.lock` recovery and eliminates `manager.lock` FD inheritance into `BufferBroker`; stops guest `logcat` capture upon desktop readiness and filters RK3588S `allocator@4.0` spam to prevent slow-USB checkpoint lock contention and UI disconnects; defaults container memcg `memory.swappiness=10` and `pm.dexopt.install=speed-profile`; automatically maps `top-app` to big cores and `background` to little cores on heterogeneous SoCs (while staying uniform on homogeneous boards like RPi4), and displays clear `RSS/limit (Cache xxx)` bars instead of misleading `failcnt`.
 - **Precision tuning, audio control, labeled app export, bidirectional files & OPi5 display fixes (`0.3.2-e43`–`e50`)**: Adds per-instance runtime resource tuning (`tuning.sh` for CPU affinity, I/O weight, `pids.max`, DPI, orientation, graphics), live `AudioBridge` toggle/mute/volume controls, guest-to-host APK/OBB export and cross-instance lists with localized `AssetManager`/`Resources` app names, a multi-directory shared-storage browser (`FileActivity`) with `Android/` isolation and SHA-256-verified one-click export (`Download/IrisBoxExport`) or system document picker export, plus Orange Pi 5 `Launcher3` `pref_allowRotation` fixes and Rockchip `persist.sys.app.rotation=force_land` / `package_cache` portrait fixes.
 
 - **Board decoupling (`0.2.0`+)**: `engine/boards/<profile>/board.json` + `tools/board_profiles.py` synchronize SoC parameters, Android 12/13 BPF modes, memory ceilings, and media filters from a single source. Orange Pi 5 enforces dedicated external SSD mounting (`storage_ssd.sh` + Magisk `service.d` auto-restore) to keep host internal flash clean.
@@ -42,10 +43,10 @@ Public ROMs contain AOSP and compatibility overlays **without Google apps or acc
 
 ## Validation summary
 
-Real-hardware verification highlights across `0.1.4`–`0.3.2` (full logs, conditions, and boundaries are in [the Chinese validation log](docs/06_验收记录.md) and [English summary](docs/en/validation.md)):
+Real-hardware verification highlights across `0.1.4`–`0.3.3` (full logs, conditions, and boundaries are in [the Chinese validation log](docs/06_验收记录.md) and [English summary](docs/en/validation.md)):
 
-- **Raspberry Pi 4B (AOSP 13 / 3.69 GiB)**: `0.2.1-e40` in-place upgrade verified; `1010` (2048 MiB Google+Magisk) booted in `85.9s` with `eth0` connectivity, live DNS switching, `Via`/`OpenSudoku`/`Calculator`/`Magisk Manager`, and RPi4 telemetry; earlier `0.1.6` validated simultaneous Clash + Angry Birds 2, YouTube playback, and host-reboot 2 GiB swap restoration (Play device certification remains unmet).
-- **Orange Pi 5 (RK3588S / Android 12)**: Enforced `114 GB` external SSD isolation + reboot auto-mount verified; data-preserving upgrades through `0.3.2-e50`, `20+` third-party apps/games validated under real portrait/auto orientation fixes, `Launcher3` Recents fix, 33 guest/8 host resolved app labels, shared-storage multi-dir browsing with HTTP `400` sandbox guards & SHA-256 `export_host` verification, plus `host_swap.sh` cleanup, `STOP_INSTANCES` cleanup guard, dual instances, 60fps HUD, `AudioBridge`, and `3.70 GB` `1007 -> 1010` streaming migration (full destructive uninstall wipe skipped to preserve existing `32 GB` ROM/instance data; Raspberry Pi 4B was not re-tested on `0.3.2`).
+- **Raspberry Pi 4B (AOSP 13 / 3.69 GiB)**: Data-preserving upgrades verified from `0.2.1-e40` through `0.3.2-e55` and **`0.3.3-e56`**; `1010` (2048 MiB Google+Magisk, `78.15s` ready) and `1007` (1024 MiB, `61.65s` ready) passed `memcg swappiness=10`, uniform `cpuset=0-3`, `speed-profile`, post-ready `logcat` stop, localized `/apps/list`, `/files` HTTP `400` sandbox guards, `wlan0` connectivity, and fullscreen app verification covering Google Play Store, `Via`, `Chrome Beta`, Calculator, Magisk `30.7`, `YouTube`, `Angry Birds 2`, `Clash of Clans`, `Tiantian Xiangqi`, and `AudioBridge` (Play device certification remains unmet).
+- **Orange Pi 5 (RK3588S / Android 12)**: Enforced `114 GB` external SSD isolation + reboot auto-mount verified; data-preserving upgrades verified through **`0.3.3-e56`**, with both `1007` (`90.93s` ready) and `1010` (`35.45s` ready) passing `swappiness=10`, RK3588S big (`4-7`) / little (`0-3`) core scheduling, `speed-profile`, and zero Swap alongside earlier `0.3.2` checks (`20+` third-party apps/games, orientation & `Launcher3` fixes, localized app labels, multi-dir file browser, `host_swap.sh` cleanup, `3.70 GB` migration, and `speed` AOT game compilation; full destructive uninstall wipe skipped to preserve `32 GB` data).
 
 ### Early device captures (Raspberry Pi 4 archive)
 

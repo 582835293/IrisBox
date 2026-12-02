@@ -37,9 +37,10 @@ if [ "${IRIS_BUFFER_MANAGER_LOCKED:-}" = 1 ]; then
     [ -n "$MANAGER_FD" ] || exit 3
 fi
 
-# 退出清理钩子：无论脚本正常结束或异常退出，都确保释放文件锁
-release_lock(){ [ -z "$MANAGER_FD" ] || "$BB" flock -u "$MANAGER_FD"; }
+# 退出与信号清理钩子：无论脚本正常结束或被中断，都确保释放文件锁
+release_lock(){ [ -z "$MANAGER_FD" ] || "$BB" flock -u "$MANAGER_FD" 2>/dev/null || true; }
 trap 'release_lock' EXIT
+trap 'release_lock; exit 143' HUP INT TERM
 
 # ------------------------------------------------------------------------------
 # 【辅助函数：broker_alive】
@@ -85,8 +86,10 @@ start)
     stop_current_display
 
     # 通过 Android 原生 Java 运行时（app_process）在后台静默启动 BufferBroker 服务
-    "$BB" nohup "$BB" env CLASSPATH="$D/broker.jar" /system/bin/app_process /system/bin \
-        com.irisbox.buffer.viewer.broker.BufferBroker > "$D/broker.log" 2>&1 < /dev/null &
+    # 必须关闭子进程继承的 MANAGER_FD，否则后台常驻 Broker 会永久持有 manager.lock 排他锁
+    ( [ -z "$MANAGER_FD" ] || eval "exec $MANAGER_FD>&-"
+      exec "$BB" nohup "$BB" env CLASSPATH="$D/broker.jar" /system/bin/app_process /system/bin \
+          com.irisbox.buffer.viewer.broker.BufferBroker ) > "$D/broker.log" 2>&1 < /dev/null &
     BP=$!
     # 记录该进程的 PID 及其启动 Tick，作为唯一的不可伪造身份凭据
     echo "$BP $(ticks "$BP")" > "$D/broker.identity"

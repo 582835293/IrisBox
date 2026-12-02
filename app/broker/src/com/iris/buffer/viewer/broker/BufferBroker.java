@@ -672,7 +672,7 @@ public final class BufferBroker {
             .put("cpuShares", 1024)
             .put("blkioWeight", 500)
             .put("displayDpi", "auto")
-            .put("dexoptInstall", "verify")
+            .put("dexoptInstall", "speed-profile")
             .put("dex2oatThreads", 4)
             .put("graphicsMode", savedGraphicsMode(id));
         Path dir = Paths.get(BASE, "config/tuning_v1");
@@ -1063,7 +1063,7 @@ public final class BufferBroker {
             clearPreview(id);
             BootAttempt attempt = attempts.get(id);
             try {
-                runCaptured(BASE + "/ctl.sh", id, "", "", 45, attempt, "start", Integer.toString(id), "0");
+                runCaptured(BASE + "/ctl.sh", id, "", "", 105, attempt, "start", Integer.toString(id), "0");
             } catch (Exception e) {
                 // ctl.sh 的前台等待时间可能先于 Android 完整开机超时，若内核已成功建立 session 则不视为失败
                 if (session(id).isEmpty()) throw e;
@@ -1153,10 +1153,14 @@ public final class BufferBroker {
                     continue;
                 }
                 if (attempt != null && !attempt.bindSession(current)) attempt = null;
-                if (attempt != null) attempt.captureGuest(id, current);
+                boolean alreadyReady = current.equals(readySessions.get(id));
+                if (attempt != null) {
+                    if (alreadyReady) attempt.stopCapture();
+                    else attempt.captureGuest(id, current);
+                }
 
                 // 实例存活但未就绪时，每隔 2 秒检测一次 boot_completed 与桌面组件
-                if (!current.equals(readySessions.get(id)) && !current.equals(resolutionFailures.get(id)) &&
+                if (!alreadyReady && !current.equals(resolutionFailures.get(id)) &&
                     sampled - lastBootChecks.getOrDefault(id, 0L) >= 2000) {
                     lastBootChecks.put(id, sampled);
                     try {
@@ -1184,7 +1188,11 @@ public final class BufferBroker {
                             readySessions.put(id, current);
                             // 桌面就绪（sys.boot_completed=1）后立即协调一次网络出口，补齐运行中代理或清理残留代理
                             reconcileInstanceNetwork(id, current);
-                            if (attempt != null) { attempt.finished = SystemClock.elapsedRealtime(); attempt.checkpoint(); }
+                            if (attempt != null) {
+                                attempt.finished = SystemClock.elapsedRealtime();
+                                attempt.stopCapture();
+                                attempt.checkpoint(true);
+                            }
                         }
                     } catch (Exception ignored) {} // 引导中正常等待，不伪造 ready
                 }
@@ -1395,7 +1403,7 @@ public final class BufferBroker {
                         .put("cpuShares", Integer.parseInt(kv.getOrDefault("cpu_shares", "1024")))
                         .put("blkioWeight", Integer.parseInt(kv.getOrDefault("blkio_weight", "500")))
                         .put("displayDpi", kv.getOrDefault("display_dpi", "auto"))
-                        .put("dexoptInstall", kv.getOrDefault("dexopt_install", "verify"))
+                        .put("dexoptInstall", kv.getOrDefault("dexopt_install", "speed-profile"))
                         .put("dex2oatThreads", Integer.parseInt(kv.getOrDefault("dex2oat_threads", "4")))
                         .put("graphicsMode", savedGraphicsMode(tid))
                         .put("hostCpus", kv.getOrDefault("host_cpus", "0-7"))
@@ -1420,7 +1428,7 @@ public final class BufferBroker {
                     String reqShares = v.getOrDefault("cpuShares", "1024");
                     String reqBlkio = v.getOrDefault("blkioWeight", "500");
                     String reqDpi = v.getOrDefault("displayDpi", "auto");
-                    String reqDexopt = v.getOrDefault("dexoptInstall", "verify");
+                    String reqDexopt = v.getOrDefault("dexoptInstall", "speed-profile");
                     String reqThreads = v.getOrDefault("dex2oatThreads", "4");
                     String reqGfx = v.getOrDefault("graphicsMode", "");
                     String prevGfx = savedGraphicsMode(tid);

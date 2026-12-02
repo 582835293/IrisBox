@@ -27,8 +27,8 @@ final class InputLink {
         this.failed=failed;owner=ParcelFileDescriptor.dup(source);fd=owner.getFileDescriptor();
         try {
             if(!DisplayActivity.nativeInputTypeIsStream(owner.getFd())) throw new IOException("Expected input STREAM socket");
-            Os.setsockoptTimeval(fd,OsConstants.SOL_SOCKET,OsConstants.SO_RCVTIMEO,StructTimeval.fromMillis(900));
-            Os.setsockoptTimeval(fd,OsConstants.SOL_SOCKET,OsConstants.SO_SNDTIMEO,StructTimeval.fromMillis(900));
+            Os.setsockoptTimeval(fd,OsConstants.SOL_SOCKET,OsConstants.SO_RCVTIMEO,StructTimeval.fromMillis(1800));
+            Os.setsockoptTimeval(fd,OsConstants.SOL_SOCKET,OsConstants.SO_SNDTIMEO,StructTimeval.fromMillis(1800));
         } catch(Exception error) { owner.close();throw error; }
         worker=new Thread(this::run,"iris-buffer-input");worker.setDaemon(true);worker.start();
     }
@@ -64,7 +64,7 @@ final class InputLink {
      * ACK超时视为连接失效，不能继续猜Guest收到了哪些按键。
      */
     private void exchange(InputQueue.Command command) throws Exception {
-        long seq=++sequence,deadline=SystemClock.elapsedRealtime()+1400;
+        long seq=++sequence,deadline=SystemClock.elapsedRealtime()+2400;
         byte[] request=command.line(seq).getBytes(StandardCharsets.US_ASCII);int offset=0;
         while(offset<request.length) { if(SystemClock.elapsedRealtime()>deadline) throw new IOException("Input send deadline");int n=Os.write(fd,request,offset,request.length-offset);if(n<=0)throw new IOException("Input closed");offset+=n; }
         byte[] response=new byte[128];int count=0;

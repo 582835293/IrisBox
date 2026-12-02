@@ -8,7 +8,7 @@ import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 
 final class EngineInstaller {
-    static final String VERSION = "0.3.2-e50";
+    static final String VERSION = "0.3.3-e56";
     static String preflight(Context c) throws Exception {
         HostTools.ensure(c);
         String script;

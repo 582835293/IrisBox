@@ -273,6 +273,9 @@ final class LinuxTelemetry {
         out.put("memLimitBytes", memLimit);
         out.put("memFailcnt", memFail);
         out.put("memSwapBytes", memSwap);
+        Map<String, Long> memStat = parseKeyLongMap(readKernel(memcg.resolve("memory.stat")));
+        out.put("memRssBytes", memStat.getOrDefault("total_rss", memStat.getOrDefault("rss", -1L)));
+        out.put("memCacheBytes", memStat.getOrDefault("total_cache", memStat.getOrDefault("cache", -1L)));
 
         // 2. Cgroup v2 PIDs 与 CPU 增量速率
         Path cg2 = Paths.get("/sys/fs/cgroup/irisbox_" + id);

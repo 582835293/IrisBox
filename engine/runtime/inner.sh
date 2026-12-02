@@ -558,15 +558,44 @@ $BB sed "s/IRISBOX_SESSION/$NETWORK_SESSION/g" "$BASE/audio/guest.rc" > "$ROOT/s
 $BB chmod 0644 "$ROOT/system/etc/init/zz_irisbox_audio.rc"
 /system/bin/chcon u:object_r:system_file:s0 "$ROOT/system/etc/init/zz_irisbox_audio.rc"
 
-# 【应用精准调优配置（dexopt、编译线程数与 Rockchip 启动旋转属性）】：
-T_DEXOPT=verify
+# 【应用精准调优配置（dexopt、编译线程数、大小核 cpuset 与 Rockchip 启动旋转属性）】：
+T_DEXOPT=speed-profile
 T_THREADS=4
+T_CPUSET=all
 T_CONF=$BASE/config/tuning_v1/$ID.conf
 if [ ! -L "$BASE/config" ] && [ ! -L "$BASE/config/tuning_v1" ] && [ ! -L "$T_CONF" ] && [ -f "$T_CONF" ]; then
     _V_DEX=$($BB sed -n 's/^dexopt_install=//p' "$T_CONF" | $BB head -n 1)
     case "$_V_DEX" in verify|speed-profile|speed|quicken|everything) T_DEXOPT=$_V_DEX ;; esac
     _V_THR=$($BB sed -n 's/^dex2oat_threads=//p' "$T_CONF" | $BB head -n 1)
     case "$_V_THR" in ''|*[!0-9]*) ;; *) [ "$_V_THR" -ge 0 ] && [ "$_V_THR" -le 8 ] && T_THREADS=$_V_THR ;; esac
+    _V_CPU=$($BB sed -n 's/^cpuset_cpus=//p' "$T_CONF" | $BB head -n 1)
+    case "$_V_CPU" in
+        all|big|little) T_CPUSET=$_V_CPU ;;
+    esac
+fi
+T_BIG_CPUS=""
+T_LIT_CPUS=""
+if [ "$T_CPUSET" = all ]; then
+    _max_cap=0
+    for _cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+        _n=${_cpu##*/cpu}
+        case "$_n" in *[!0-9]*) continue ;; esac
+        _cap=$(cat "$_cpu/cpu_capacity" 2>/dev/null || echo 0)
+        if [ "$_cap" -gt "$_max_cap" ]; then _max_cap=$_cap; fi
+    done
+    if [ "$_max_cap" -gt 0 ]; then
+        _thr=$(( _max_cap * 65 / 100 ))
+        for _cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+            _n=${_cpu##*/cpu}
+            case "$_n" in *[!0-9]*) continue ;; esac
+            _cap=$(cat "$_cpu/cpu_capacity" 2>/dev/null || echo 0)
+            if [ "$_cap" -ge "$_thr" ]; then
+                T_BIG_CPUS="${T_BIG_CPUS:+${T_BIG_CPUS},}$_n"
+            elif [ "$_cap" -gt 0 ]; then
+                T_LIT_CPUS="${T_LIT_CPUS:+${T_LIT_CPUS},}$_n"
+            fi
+        done
+    fi
 fi
 {
     printf 'on early-init\n'
@@ -582,6 +611,12 @@ fi
         printf 'on post-fs-data\n'
         printf '    setprop persist.sys.app.rotation original\n'
     fi
+    if [ -n "$T_BIG_CPUS" ] && [ -n "$T_LIT_CPUS" ] && [ "$T_BIG_CPUS" != "$T_LIT_CPUS" ]; then
+        printf 'on boot\n'
+        printf '    write /dev/cpuset/top-app/cpus %s\n' "$T_BIG_CPUS"
+        printf '    write /dev/cpuset/background/cpus %s\n' "$T_LIT_CPUS"
+        printf '    write /dev/cpuset/system-background/cpus %s\n' "$T_LIT_CPUS"
+    fi
     printf 'on property:sys.boot_completed=1\n'
     printf '    setprop pm.dexopt.install %s\n' "$T_DEXOPT"
     if [ "$T_THREADS" -gt 0 ]; then
@@ -589,6 +624,11 @@ fi
     fi
     if [ "${BOARD_PROFILE:-}" = "opi5-a12-v1" ]; then
         printf '    setprop persist.sys.app.rotation original\n'
+    fi
+    if [ -n "$T_BIG_CPUS" ] && [ -n "$T_LIT_CPUS" ] && [ "$T_BIG_CPUS" != "$T_LIT_CPUS" ]; then
+        printf '    write /dev/cpuset/top-app/cpus %s\n' "$T_BIG_CPUS"
+        printf '    write /dev/cpuset/background/cpus %s\n' "$T_LIT_CPUS"
+        printf '    write /dev/cpuset/system-background/cpus %s\n' "$T_LIT_CPUS"
     fi
 } > "$ROOT/system/etc/init/zz_irisbox_tuning.rc"
 $BB chmod 0644 "$ROOT/system/etc/init/zz_irisbox_tuning.rc"

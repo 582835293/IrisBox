@@ -80,8 +80,8 @@ while [ "$MAX_SECONDS" = 0 ] || [ "$N" -lt "$MAX_SECONDS" ]; do
         if [ "$AVAILABLE" -lt "$STOP_KIB" ]; then echo "Host available memory below $((STOP_KIB / 1024)) MiB"; break; fi
     elif [ "$N" -gt 30 ] && groups_empty; then
         echo 'Startup failed before init; groups empty'; exit 0
-    elif [ "$N" -ge 75 ]; then
-        echo 'Startup did not reach init within 75 seconds'; break
+    elif [ "$N" -ge 120 ]; then
+        echo 'Startup did not reach init within 120 seconds'; break
     fi
     $BB sleep 1
     N=$(($($BB date +%s) - START_SECONDS))

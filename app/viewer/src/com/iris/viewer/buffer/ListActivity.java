@@ -435,13 +435,17 @@ public final class ListActivity extends Activity {
         } catch (Exception error) {
             ui.post(() -> {
                 if (epoch == generation && resumed) {
-                    add.setEnabled(false);
-                    hostTelemetryText.setVisibility(View.GONE);
-                    reconnect.setVisibility(View.VISIBLE);
-                    for (Panel p : panels) p.clear(I18n.s(R.string.ui_f2f3e9803ccb));
-                    // 连续 3 次连接失败且尚未触发过提权时，自动触发一次重新连接
-                    if (++connectionFailures >= 3 && !rootAttempted) connectManager();
-                    else notice.setText(connecting ? I18n.s(R.string.ui_df9e3f1b3ad9) : connectionError.isEmpty() ? I18n.s(R.string.ui_5e0e1dd4e1a9) : connectionError);
+                    int failures = ++connectionFailures;
+                    // 单次偶发超时保持现有界面，连续两次及以上失败再判定断连并清空面板，防止短暂 I/O 抖动导致界面闪烁断连
+                    if (failures >= 2) {
+                        add.setEnabled(false);
+                        hostTelemetryText.setVisibility(View.GONE);
+                        reconnect.setVisibility(View.VISIBLE);
+                        for (Panel p : panels) p.clear(I18n.s(R.string.ui_f2f3e9803ccb));
+                        // 连续 3 次连接失败且尚未触发过提权时，自动触发一次重新连接
+                        if (failures >= 3 && !rootAttempted) connectManager();
+                        else notice.setText(connecting ? I18n.s(R.string.ui_df9e3f1b3ad9) : connectionError.isEmpty() ? I18n.s(R.string.ui_5e0e1dd4e1a9) : connectionError);
+                    }
                 }
             });
         }
@@ -1739,7 +1743,7 @@ public final class ListActivity extends Activity {
             I18n.known("speed-profile · 折中优化"),
             I18n.known("speed · 全量预编译（装包慢）")
         };
-        Spinner spDex = addTuningSpinner(box, I18n.known("安装编译模式 (pm.dexopt.install)"), dexKeys, dexLabels, cur.optString("dexoptInstall", "verify"), true);
+        Spinner spDex = addTuningSpinner(box, I18n.known("安装编译模式 (pm.dexopt.install)"), dexKeys, dexLabels, cur.optString("dexoptInstall", "speed-profile"), true);
 
         final String[] thrKeys = {"0", "2", "4", "6", "8"};
         final String[] thrLabels = {I18n.known("系统默认"), "2 线程", I18n.known("4 线程 (推荐)"), "6 线程", "8 线程"};
@@ -2337,9 +2341,9 @@ public final class ListActivity extends Activity {
         dialog.show();
     }
 
-    /** 打开 HTTP 连接并配置 Bearer Token 与超时参数（默认 2500ms） */
+    /** 打开 HTTP 连接并配置 Bearer Token 与超时参数（默认 4000ms） */
     private HttpURLConnection open(String method, String path, int epoch) throws Exception {
-        return open(method, path, epoch, 2500);
+        return open(method, path, epoch, 4000);
     }
 
     /** 打开 HTTP 连接并配置 Bearer Token 与超时参数 */

@@ -23,11 +23,11 @@ final class BootAttempt {
     private final ArrayList<String> pending=new ArrayList<>();
     private final ByteArrayOutputStream partial=new ByteArrayOutputStream();
     private BootLogStore store;
-    private long initOffset;
+    private long initOffset,lastWrittenInitOffset=-1,lastCheckpointAt;
     private Process guestCapture;
     private boolean closed,recovered;
     private String key=UUID.randomUUID().toString().replace("-","");
-    private String guestCursor="",guestFingerprint="";
+    private String guestCursor="",guestFingerprint="",lastWrittenGuestCursor="";
     String key(){return key;}
     static BootAttempt restore(Path instance,String expected) {
         BootAttempt result=new BootAttempt(instance);result.recovered=true;
@@ -84,11 +84,13 @@ final class BootAttempt {
         }else Files.write(keyFile,key.getBytes(StandardCharsets.US_ASCII));
         store=new BootLogStore(logDirectory.resolve("ui-startup.log"));
         initOffset=readOffset("ui-init.offset");
+        lastWrittenInitOffset=initOffset;
         Path cursor=logDirectory.resolve("ui-guest.cursor");
         if(Files.exists(cursor)&&!Files.isSymbolicLink(cursor)&&Files.size(cursor)<128){
             String[] values=new String(Files.readAllBytes(cursor),StandardCharsets.US_ASCII).trim().split(" ");
-            if(values.length==2&&values[0].matches("[0-9]+\\.[0-9]{6}")&&values[1].matches("[a-f0-9]{64}")){guestCursor=values[0];guestFingerprint=values[1];}
+            if(values.length==2&&values[0].matches("[0-9]+\\.[0-9]{6}")&&values[1].matches("[a-f0-9]{64}")){guestCursor=values[0];guestFingerprint=values[1];lastWrittenGuestCursor=guestCursor;}
         }
+        lastCheckpointAt=SystemClock.elapsedRealtime();
         for(String line:pending)store.append(line);pending.clear();
     }
     private long readOffset(String name)throws IOException {
@@ -97,11 +99,13 @@ final class BootAttempt {
         String value=new String(Files.readAllBytes(path),StandardCharsets.US_ASCII).trim();
         if(!value.matches("[0-9]{1,18}"))throw new IOException("Invalid log offset");return Long.parseLong(value);
     }
-    /** 增量读原init输出，不反复扫描整份文件；未结束的一行留给下一次读取。 */
+    /** 增量读原init输出，不反复扫描整份文件；无新增字节时直接跳过，未结束的一行留给下一次读取。 */
     synchronized void collectInit() {
         bindLog();if(store==null||closed||!session.isEmpty()&&!logIdentity(session))return;
         try {
             Path path=logDirectory.resolve("init.log");if(Files.isSymbolicLink(path)||!path.toRealPath().equals(path))return;
+            long fileSize=Files.size(path);
+            if(initOffset==fileSize)return;
             try(RandomAccessFile input=new RandomAccessFile(path.toFile(),"r")) {
                 if(initOffset>input.length())throw new IOException("Log replaced");input.seek(initOffset);
                 byte[] block=new byte[(int)Math.min(65536,input.length()-initOffset)];input.readFully(block);
@@ -111,16 +115,21 @@ final class BootAttempt {
                 }
                 initOffset+=began;
             }
-            store.size();Files.write(logDirectory.resolve("ui-init.offset"),Long.toString(initOffset).getBytes(StandardCharsets.US_ASCII));
+            if(initOffset!=lastWrittenInitOffset){
+                store.size();
+                Files.write(logDirectory.resolve("ui-init.offset"),Long.toString(initOffset).getBytes(StandardCharsets.US_ASCII));
+                lastWrittenInitOffset=initOffset;
+            }
         }catch(Exception ignored){}
     }
-    /** 只启一个随Guest会话结束的logcat，保留logd现存开头并持续接收，不采样最后16行。 */
+    /** 仅在开机阶段抓取Guest启动日志（就绪后立即停止）；屏蔽高频allocator HAL刷屏日志。 */
     synchronized void captureGuest(int id,String expected) {
-        if(closed||store==null||!expected.equals(session)||guestCapture!=null&&guestCapture.isAlive())return;
+        if(closed||finished!=0||store==null||!expected.equals(session)||guestCapture!=null&&guestCapture.isAlive())return;
         try {
             ArrayList<String> cmd=new ArrayList<>(Arrays.asList("/system/bin/sh","/data/irisbox/runtime/ctl.sh","exec",Integer.toString(id),"logcat","-b","main,system,events,crash","-v","threadtime,epoch,usec"));
             String cursor=guestCursor,fingerprint=guestFingerprint;
             if(!cursor.isEmpty()){cmd.add("-T");cmd.add(cursor);}
+            cmd.add("*:V");cmd.add("android.hardware.graphics.allocator@4.0-service:S");
             ProcessBuilder builder=new ProcessBuilder(cmd).redirectErrorStream(true);builder.environment().remove("CLASSPATH");builder.environment().put("IRIS_EXPECT_SESSION",expected);
             Process process=builder.start();process.getOutputStream().close();guestCapture=process;
             Thread reader=new Thread(()->{
@@ -146,19 +155,30 @@ final class BootAttempt {
         byte[] bytes=java.security.MessageDigest.getInstance("SHA-256").digest(line.getBytes(StandardCharsets.UTF_8));
         char[] hex="0123456789abcdef".toCharArray(),value=new char[bytes.length*2];for(int n=0;n<bytes.length;n++){int b=bytes[n]&255;value[n*2]=hex[b>>>4];value[n*2+1]=hex[b&15];}return new String(value);
     }
-    synchronized void checkpoint() {
+    synchronized void checkpoint() { checkpoint(false); }
+    synchronized void checkpoint(boolean force) {
         if(store==null||closed)return;
-        try{store.size();if(!guestCursor.isEmpty())Files.write(logDirectory.resolve("ui-guest.cursor"),(guestCursor+" "+guestFingerprint).getBytes(StandardCharsets.US_ASCII));}catch(IOException ignored){}
+        long now=SystemClock.elapsedRealtime();
+        boolean cursorDirty=!guestCursor.isEmpty()&&!guestCursor.equals(lastWrittenGuestCursor);
+        if(!force&&(!cursorDirty||now-lastCheckpointAt<5000L))return;
+        try{
+            store.size();
+            if(cursorDirty||force&&!guestCursor.isEmpty()){
+                Files.write(logDirectory.resolve("ui-guest.cursor"),(guestCursor+" "+guestFingerprint).getBytes(StandardCharsets.US_ASCII));
+                lastWrittenGuestCursor=guestCursor;
+            }
+            lastCheckpointAt=now;
+        }catch(IOException ignored){}
     }
     synchronized JSONObject page(long offset)throws Exception {
-        collectInit();checkpoint();
+        collectInit();checkpoint(true);
         if(store==null)return new JSONObject().put("key",key).put("offset",offset).put("next",0).put("total",0).put("text","");
         BootLogStore.Page page=store.page(offset,8192);
         return new JSONObject().put("key",key).put("offset",page.offset).put("next",page.next).put("total",page.total).put("text",page.text);
     }
     synchronized void stopCapture() {if(guestCapture!=null){guestCapture.destroy();guestCapture=null;}}
     synchronized void close() {
-        checkpoint();closed=true;if(guestCapture!=null)guestCapture.destroy();
+        checkpoint(true);closed=true;if(guestCapture!=null)guestCapture.destroy();
         if(store!=null)try{store.close();}catch(IOException ignored){}
     }
     /** 只认本次产生的新日志目录及时间；不把上一次启动尾部展示为这一次进度。
@@ -186,8 +206,9 @@ final class BootAttempt {
         if(session.isEmpty())session=expected;
         return session.equals(expected);
     }
+    /** /state轮询只读内存摘要，绝不在此做同步刷盘写盘以免阻塞HTTP线程 */
     synchronized JSONArray logs() {
-        collectInit();checkpoint();JSONArray lines=new JSONArray();
+        JSONArray lines=new JSONArray();
         if(store!=null)for(String line:store.summary())lines.put(line.length()>320?line.substring(0,320)+"…":line);
         else for(String line:pending)lines.put(line);return lines;
     }

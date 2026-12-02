@@ -186,7 +186,10 @@ static void join_child(unsigned id, pid_t pid) {
 static void seal_mount_readonly(const char *target, const char *label) {
     struct mount_attr readonly = {.attr_set = MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID};
     if (!syscall(__NR_mount_setattr, AT_FDCWD, target, 0, &readonly, sizeof(readonly))) return;
-    if (errno == ENOSYS && !mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID, NULL)) return;
+    if (errno == ENOSYS && !mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID, NULL)) {
+        errno = 0;
+        return;
+    }
     die(label);
 }
 
@@ -303,13 +306,13 @@ static void guest_proc_mount(unsigned pid, const char *root, unsigned base) {
     close(ns); pid_t child = fork(); if (child < 0) die("proc preparer fork");
     if (!child) {
         snprintf(path, sizeof(path), "%s/proc", root);
-        if (mount("proc", path, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL)) _exit(3);
+        if (mount("proc", path, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL)) { perror("guest_proc_mount proc"); _exit(3); }
         char sys[512]; snprintf(sys, sizeof(sys), "%s/sys", path);
-        if (mount(sys, sys, NULL, MS_BIND, NULL) || mount(NULL, sys, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL)) _exit(3);
+        if (mount(sys, sys, NULL, MS_BIND, NULL) || mount(NULL, sys, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL)) { perror("guest_proc_mount proc/sys"); _exit(3); }
         const char *families[] = {"ipv4", "ipv6"};
         for (unsigned i = 0; i < 2; ++i) {
             char conf[768]; snprintf(conf, sizeof(conf), "%s/net/%s/conf/eth0", sys, families[i]);
-            if (mount(conf, conf, NULL, MS_BIND, NULL) || mount(NULL, conf, NULL, MS_REMOUNT | MS_BIND, NULL)) _exit(3);
+            if (mount(conf, conf, NULL, MS_BIND, NULL) || mount(NULL, conf, NULL, MS_REMOUNT | MS_BIND, NULL)) { perror("guest_proc_mount net conf"); _exit(3); }
         }
         /* Android's /proc/cmdline is root-only in this build. Supply only the
          * real fixed platform selector, not Host serials or boot credentials.
@@ -317,10 +320,10 @@ static void guest_proc_mount(unsigned pid, const char *root, unsigned base) {
         char boot[512]; snprintf(boot, sizeof(boot), "%s/dev/.iris_platform_cmdline", root);
         char hwline[96]; snprintf(hwline, sizeof(hwline), "androidboot.hardware=%s\n", g_board_hw);
         record(boot, hwline);
-        if (chown(boot, base, base) || chmod(boot, 0444)) _exit(3);
+        if (chown(boot, base, base) || chmod(boot, 0444)) { perror("guest_proc_mount boot cmdline"); _exit(3); }
         char cmdline[512]; snprintf(cmdline, sizeof(cmdline), "%s/proc/cmdline", root);
         if (mount(boot, cmdline, NULL, MS_BIND, NULL) ||
-            mount(NULL, cmdline, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL)) _exit(3);
+            mount(NULL, cmdline, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL)) { perror("guest_proc_mount proc/cmdline"); _exit(3); }
         _exit(0);
     }
     if (wait_result(child)) die("private Guest proc");
@@ -373,7 +376,7 @@ static int launch(unsigned id, const char *log) {
         }
         char number[32], gid[32]; snprintf(number, sizeof(number), "%u", id); snprintf(gid, sizeof(gid), "%d", guest);
         setenv("IRIS_USERNS_PREPARE_PID", gid, 1); setenv("IRIS_RUNTIME_LOG", log, 1);
-        execl("/data/irisbox/host/bin/busybox", "busybox", "timeout", "-s", "KILL", "70", "/system/bin/sh",
+        execl("/data/irisbox/host/bin/busybox", "busybox", "timeout", "-s", "KILL", "110", "/system/bin/sh",
             HOME_BASE "/inner.sh", number, NULL); _exit(3);
     }
     int result = wait_result(prep);

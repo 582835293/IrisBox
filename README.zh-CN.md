@@ -4,7 +4,7 @@
 
 虹膜空间是在已获 Root 的 ARM64 Android 宿主上，基于原生 Linux 容器（7 大命名空间 + User Namespace 无特权 UID 映射 + Private BinderFS + OverlayFS）同时运行多个独立 Android 系统的虚拟化管理 App。使用流程：**安装 APK → 授予宿主 Magisk root → 安装内置引擎 → 导入兼容 ROM → 创建实例 → 启动**。
 
-当前版本 **`0.3.2`**（引擎 **`0.3.2-e50`**）基于统一 **ARM64 容器核心 + Board Profile（`board.json`）** 架构，已验证支持两类硬件宿主平台：
+当前版本 **`0.3.3`**（引擎 **`0.3.3-e56`**）基于统一 **ARM64 容器核心 + Board Profile（`board.json`）** 架构，已验证支持两类硬件宿主平台：
 
 - **树莓派 4B（`rpi4-a13-v1`）**：Raspberry Vanilla AOSP 13（Linux 5.15 / Mesa V3D），提供公开 AOSP ROM 与干净 USB 宿主镜像预览。
 - **香橙派 5（`opi5-a12-v1`）**：RK3588S Android 12（Linux 5.10 / Mali-G610），支持外置 USB/NVMe SSD（`/data/irisbox` 独立 UUID 校验与开机恢复挂载），不附带第三方商用 ROM。
@@ -15,7 +15,7 @@
 
 1. 阅读[安装说明](docs/01_安装与使用.md)和[发布与镜像说明](docs/08_国际化与发布.md)，确认宿主内核能力、GPU 设备节点、Wi-Fi 及已配置的 Permissive 环境（香橙派 5 需先按说明挂载外置 SSD 至 `/data/irisbox`）。
 2. **宿主 Magisk 由使用者自行安装**。App 不安装宿主 Magisk，不修改宿主 SELinux 或物理分区。
-3. 安装 `IrisBox-0.3.2.apk`，打开后依次点“授权与检查”“安装内置引擎”。
+3. 安装 `IrisBox-0.3.3.apk`，打开后依次点“授权与检查”“安装内置引擎”。
 4. 树莓派 4 用户可点“导入 ROM”选择公开的 `IrisBox-rpi4-a13-aosp.irisrom`，然后进入管理页新增并启动实例；香橙派 5 需按[香橙派 5 适配记录](docs/14_香橙派5内核与存储适配记录.md)使用自备匹配的本地 ROM。
 5. 首页支持 **EN / 中文 / 跟随系统** 切换，仅改变宿主 App 界面，不影响实例内语言或数据。
 
@@ -27,8 +27,9 @@
 
 已有 `0.1.5`～`0.2.1` 实例可通过 `tools/upgrade_engine.py --apply` 原地保数据升级引擎（无需重新映射 UID）；更早 `0.1.4/e21` 需按[Iris 命名迁移](docs/11_Iris命名迁移.md)完成停机迁移，新包名需重新授予宿主 Root。
 
-## 核心能力与 0.3.2 演进
+## 核心能力与 0.3.3 演进
 
+- **启动锁自愈、后台连接稳定性、Swap 止损与大小核调度（`0.3.2-e51`～`0.3.3-e56`）**：增加超时期协调、无主 `start.lock` 自愈及 `manager.lock` fd 继承泄漏根治，彻底解决偶发“管理后台未启动”与超长超时后实例无法拉起问题；实例桌面就绪后自动停止后台 `logcat` 抓取并过滤 `allocator@4.0` 刷屏，消除慢速 USB 存储下的 `BootAttempt` 锁阻塞与列表闪断；容器 memcg 默认设置 `memory.swappiness=10`（优先回收只读文件缓存、保留活跃应用匿名内存），安装默认编译策略调整为 `speed-profile`；`cpuset=all` 在异构平台（如 RK3588S）自动将 `top-app` 绑定大核、`background` 绑定小核并在同构平台（如树莓派 4B）保持全核心一致，监控栏/HUD 改为直观展示 `RSS/上限 (缓存 xxx)`。
 - **精准调优、音频热控、应用导出中文名、双向文件浏览与香橙派显示修复（`0.3.2-e43`～`e50`）**：支持单实例 CPU 亲和性 / I/O 权重 / `pids.max` / DPI / 方向 / 图形模式精准调优（`tuning.sh`）、实时音频输出开关/静音/音量调节（`AudioBridge`）、实例应用导出宿主机与跨实例清单自动解析 APK 本地化中文名（`AssetManager`/`Resources`）、支持快捷目录与子目录进入的双向文件浏览器（屏蔽 `Android/` 沙盒目录，支持 `ACTION_CREATE_DOCUMENT` 自选导出与 SHA-256 校验一键导出至 `Download/IrisBoxExport`），并修复香橙派 5 `Launcher3` 最近任务旋转与 Rockchip `persist.sys.app.rotation=force_land` 污染 `package_cache` 导致的竖屏压缩问题。
 
 - **硬件与系统解耦（`0.2.0`+）**：通过 `engine/boards/<profile>/board.json` 与 `tools/board_profiles.py` 单源管理芯片差异、BPF 路径（Android 12/13 兼容模式）、内存护栏与媒体屏蔽规则；香橙派 5 增设 `/data/irisbox` 外置 SSD 强绑定隔离（`storage_ssd.sh` + Magisk `service.d` 重启自动挂载），避免写入内置闪存。
@@ -42,10 +43,10 @@
 
 ## 实机验收汇总
 
-以下为 `0.1.4`～`0.3.2` 周期内的真实双板验收概览，详尽数据与限制条款见[完整验收记录](docs/06_验收记录.md)：
+以下为 `0.1.4`～`0.3.3` 周期内的真实双板验收概览，详尽数据与限制条款见[完整验收记录](docs/06_验收记录.md)：
 
-- **树莓派 4B（AOSP 13 / 3.69 GiB）**：`0.2.1-e40` 原地升级保数据通过；`1010` 单开（2048 MiB Google+Magisk）85.9s 就绪，`Via`/`OpenSudoku`/`Google 计算器`/`Magisk Manager`、`eth0` 联网及 DNS 热切换通过；早期 `0.1.6` 含 `Angry Birds 2` + `部落冲突` 双游戏协同、`YouTube` 播放与真实重启 2GiB 交换空间自动恢复（Google Play 设备认证未通过）。
-- **香橙派 5（RK3588S / Android 12）**：外置 `114 GB` SSD 隔离与重启自动恢复通过；无损升级直达 `0.3.2-e50`，实机通过 `20+` 款商业应用与游戏专项验证、竖屏锁定与 `Launcher3` 最近任务修复、33 款容器应用与 8 款宿主应用中文名解析、共享存储多目录浏览与路径越界拦截（HTTP `400`）及 `export_host` SHA-256 核验，以及 `host_swap` 清理、`STOP_INSTANCES` 拦截门禁、双开 60fps HUD、`AudioBridge` 与 `3.70 GB` 跨实例迁移（为保留 `32 GB` 实例数据跳过清盘卸载；`0.3.2` 未在树莓派 4B 复测）。
+- **树莓派 4B（AOSP 13 / 3.69 GiB）**：已完成从 `0.2.1-e40` 原地保数据升级至 `0.3.2-e55` 及正式版 **`0.3.3-e56`** 实机回归；`1010`（2048 MiB Google+Magisk，78.15s 就绪）与 `1007`（1024 MiB，61.65s 就绪）均通过 `memcg swappiness=10`、同构 `cpuset=0-3`、`speed-profile`、`logcat` 就绪止损、中文化 `/apps/list`、`/files` 沙盒拦截、`wlan0` 联网及桌面预览验收，并实机全屏验证 Google Play 商店、`Via`、`Chrome Beta`、Google 计算器、Magisk `30.7`、`YouTube`、`Angry Birds 2`、`Clash of Clans`、`天天象棋` 与 `AudioBridge`（Play 设备认证未通过）。
+- **香橙派 5（RK3588S / Android 12）**：外置 `114 GB` SSD 隔离与重启自动恢复通过；无损升级实机直达 **`0.3.3-e56`**，双实例 `1007`（90.93s 就绪）与 `1010`（35.45s 就绪）均实机复验 `swappiness=10`、RK3588S 大核 `4-7`/小核 `0-3`、`speed-profile` 与零 Swap，叠加先前 `0.3.2` 周期已通过 `20+` 款商业应用与游戏、竖屏锁定、33/8 款中文化应用名、多目录文件浏览器、`host_swap` 清理、`3.70 GB` 跨实例迁移及《王者荣耀》`speed` AOT 优化（为保留 `32 GB` 实例数据跳过清盘卸载）。
 
 ### 早期代表性实机画面（树莓派 4 阶段保留）
 

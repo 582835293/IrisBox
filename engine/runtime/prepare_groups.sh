@@ -29,6 +29,13 @@ echo "$MEM_BYTES" > "$MEM/memory.limit_in_bytes"
 echo 0 > "$MEM/memory.max_usage_in_bytes"
 echo 0 > "$MEM/memory.failcnt"
 echo 0 > "$MEM/memory.oom_control"
+# 优先回收只读过的磁盘 PageCache，避免在限额内把容器活跃匿名内存挤进 Swap
+if [ -f "$MEM/memory.swappiness" ]; then
+    echo 10 > "$MEM/memory.swappiness" 2>/dev/null || true
+fi
+if [ -f "$MEM/managed/memory.swappiness" ]; then
+    echo 10 > "$MEM/managed/memory.swappiness" 2>/dev/null || true
+fi
 echo "$MAX_TASKS" > "$PIDS/pids.max"
 echo +pids > "$PIDS/cgroup.subtree_control"
 # The visible root contains init. Enabling pids there makes it a threaded
@@ -57,3 +64,4 @@ if [ -f "$BASE/tuning.sh" ] && [ ! -L "$BASE/tuning.sh" ]; then
 fi
 [ "$(cat "$MEM/memory.limit_in_bytes")" = "$MEM_BYTES" ]
 [ "$(cat "$PIDS/pids.max")" = "$MAX_TASKS" ]
+[ -n "$(cat "/dev/cpuset/irisbox_$ID/managed/cpus" 2>/dev/null || true)" ]
